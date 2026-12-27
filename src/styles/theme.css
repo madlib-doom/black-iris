@@ -1,0 +1,931 @@
+:root {
+  --bi-obsidian: #080808;
+  --bi-surface: #111110;
+  --bi-surface-2: #171715;
+  --bi-bone: #f2eee6;
+  --bi-alabaster: #ebe5d9;
+  --bi-ink: #121110;
+  --bi-muted-dark: rgba(242, 238, 230, 0.62);
+  --bi-muted-light: rgba(18, 17, 16, 0.64);
+  --bi-hairline-dark: rgba(242, 238, 230, 0.14);
+  --bi-hairline-light: rgba(18, 17, 16, 0.15);
+  --bi-accent: #c8a97e;
+  --bi-font-display: 'Cormorant Garamond', Georgia, serif;
+  --bi-font-sans: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  --bi-font-mono: 'Space Mono', ui-monospace, SFMono-Regular, monospace;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+  background-color: var(--bi-obsidian);
+}
+
+body {
+  margin: 0;
+  font-family: var(--bi-font-sans);
+  font-weight: 300;
+  background-color: var(--bi-obsidian);
+  color: var(--bi-bone);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overflow-x: hidden;
+}
+
+h1, h2, h3, h4, .font-display {
+  font-family: var(--bi-font-display);
+  font-weight: 400;
+  letter-spacing: -0.02em;
+}
+
+.font-mono-label {
+  font-family: var(--bi-font-mono);
+  font-size: 0.7rem;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+}
+
+.section-obsidian {
+  background-color: var(--bi-obsidian);
+  color: var(--bi-bone);
+  position: relative;
+}
+
+.section-bone {
+  background-color: var(--bi-bone);
+  color: var(--bi-ink);
+  position: relative;
+}
+
+.eyebrow-dark {
+  font-family: var(--bi-font-mono);
+  font-size: 0.68rem;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--bi-accent);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.eyebrow-dark::before {
+  content: '';
+  display: inline-block;
+  width: 28px;
+  height: 1px;
+  background-color: var(--bi-accent);
+}
+
+.eyebrow-light {
+  font-family: var(--bi-font-mono);
+  font-size: 0.68rem;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: #6b5a42;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.eyebrow-light::before {
+  content: '';
+  display: inline-block;
+  width: 28px;
+  height: 1px;
+  background-color: #6b5a42;
+}
+
+.display-section-title {
+  font-size: clamp(2.5rem, 5.2vw, 4.75rem);
+  line-height: 0.96;
+  margin: 0;
+}
+
+/* ---------- Navigation ---------- */
+.bi-navbar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 1030;
+  padding: 1.35rem 0;
+  transition: background-color 0.35s ease, border-color 0.35s ease, padding 0.35s ease, backdrop-filter 0.35s ease;
+  border-bottom: 1px solid transparent;
+}
+
+.bi-navbar.scrolled {
+  background-color: rgba(8, 8, 8, 0.88);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-bottom-color: var(--bi-hairline-dark);
+  padding: 0.9rem 0;
+}
+
+.bi-brand {
+  font-family: var(--bi-font-display);
+  font-size: 1.45rem;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--bi-bone);
+  text-decoration: none;
+  font-weight: 500;
+}
+
+.bi-brand:hover {
+  color: var(--bi-bone);
+}
+
+.bi-nav-link {
+  font-family: var(--bi-font-mono);
+  font-size: 0.69rem;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: rgba(242, 238, 230, 0.76);
+  text-decoration: none;
+  transition: color 0.2s ease;
+  position: relative;
+}
+
+.bi-nav-link:hover {
+  color: var(--bi-bone);
+}
+
+.bi-nav-link::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -6px;
+  height: 1px;
+  background-color: var(--bi-accent);
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform 0.25s ease;
+}
+
+.bi-nav-link:hover::after {
+  transform: scaleX(1);
+}
+
+/* ---------- Buttons ---------- */
+.btn-bi-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6rem;
+  padding: 0.95rem 2.1rem;
+  background-color: var(--bi-bone);
+  color: var(--bi-obsidian);
+  border: 1px solid var(--bi-bone);
+  border-radius: 0;
+  font-family: var(--bi-font-mono);
+  font-size: 0.7rem;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  text-decoration: none;
+  transition: background-color 0.25s ease, color 0.25s ease, transform 0.2s ease;
+  cursor: pointer;
+}
+
+.btn-bi-primary:hover:not(:disabled) {
+  background-color: var(--bi-accent);
+  border-color: var(--bi-accent);
+  color: var(--bi-obsidian);
+}
+
+.btn-bi-primary:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.btn-bi-ghost {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6rem;
+  padding: 0.95rem 2rem;
+  background-color: transparent;
+  color: var(--bi-bone);
+  border: 1px solid rgba(242, 238, 230, 0.34);
+  border-radius: 0;
+  font-family: var(--bi-font-mono);
+  font-size: 0.7rem;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  text-decoration: none;
+  transition: border-color 0.25s ease, background-color 0.25s ease, color 0.25s ease;
+  cursor: pointer;
+}
+
+.btn-bi-ghost:hover {
+  border-color: var(--bi-bone);
+  background-color: rgba(242, 238, 230, 0.08);
+  color: var(--bi-bone);
+}
+
+.btn-bi-dark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6rem;
+  padding: 0.85rem 1.85rem;
+  background-color: var(--bi-ink);
+  color: var(--bi-bone);
+  border: 1px solid var(--bi-ink);
+  border-radius: 0;
+  font-family: var(--bi-font-mono);
+  font-size: 0.69rem;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  text-decoration: none;
+  transition: background-color 0.25s ease, color 0.25s ease;
+  cursor: pointer;
+}
+
+.btn-bi-dark:hover {
+  background-color: transparent;
+  color: var(--bi-ink);
+}
+
+/* ---------- Hero ---------- */
+.bi-hero {
+  position: relative;
+  min-height: 100svh;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  background-color: var(--bi-obsidian);
+  overflow: hidden;
+  padding-top: 7rem;
+}
+
+.bi-hero-media {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+}
+
+.bi-hero-media img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 70% 25%;
+  filter: contrast(1.06) brightness(0.84);
+}
+
+.bi-hero-scrim {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(90deg, rgba(8, 8, 8, 0.94) 0%, rgba(8, 8, 8, 0.72) 44%, rgba(8, 8, 8, 0.2) 78%, rgba(8, 8, 8, 0.42) 100%),
+    linear-gradient(180deg, rgba(8, 8, 8, 0.62) 0%, rgba(8, 8, 8, 0.08) 38%, rgba(8, 8, 8, 0.88) 100%);
+}
+
+.bi-hero-content {
+  position: relative;
+  z-index: 2;
+  padding-bottom: 3rem;
+}
+
+.bi-hero-title {
+  font-size: clamp(3.3rem, 8.2vw, 7.6rem);
+  line-height: 0.9;
+  letter-spacing: -0.025em;
+  font-weight: 400;
+  color: var(--bi-bone);
+}
+
+.bi-hero-title em {
+  font-style: italic;
+  color: var(--bi-accent);
+  font-weight: 400;
+}
+
+.bi-hero-meta {
+  position: relative;
+  z-index: 2;
+  border-top: 1px solid var(--bi-hairline-dark);
+  background-color: rgba(8, 8, 8, 0.56);
+  backdrop-filter: blur(8px);
+}
+
+.bi-scroll-cue {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  color: var(--bi-muted-dark);
+  text-decoration: none;
+  transition: color 0.2s ease;
+}
+
+.bi-scroll-cue:hover {
+  color: var(--bi-bone);
+}
+
+/* ---------- Marquee Strip ---------- */
+.bi-marquee-wrap {
+  border-top: 1px solid var(--bi-hairline-dark);
+  border-bottom: 1px solid var(--bi-hairline-dark);
+  background-color: #0d0d0c;
+  overflow: hidden;
+  padding: 1rem 0;
+  white-space: nowrap;
+}
+
+.bi-marquee-track {
+  display: inline-flex;
+  gap: 3rem;
+  animation: bi-marquee 32s linear infinite;
+}
+
+.bi-marquee-item {
+  font-family: var(--bi-font-display);
+  font-style: italic;
+  font-size: 1.35rem;
+  letter-spacing: 0.04em;
+  color: rgba(242, 238, 230, 0.72);
+  display: inline-flex;
+  align-items: center;
+  gap: 3rem;
+}
+
+.bi-marquee-item::after {
+  content: '✦';
+  font-style: normal;
+  font-size: 0.65rem;
+  color: var(--bi-accent);
+}
+
+@keyframes bi-marquee {
+  0% { transform: translateX(0); }
+  100% { transform: translateX(-50%); }
+}
+
+/* ---------- Studio Intro ---------- */
+.bi-stat-cell {
+  border-top: 1px solid var(--bi-hairline-light);
+  padding-top: 1.15rem;
+}
+
+.bi-stat-value {
+  font-family: var(--bi-font-display);
+  font-size: clamp(2rem, 3.2vw, 2.9rem);
+  line-height: 1;
+  color: var(--bi-ink);
+}
+
+.bi-editorial-frame {
+  position: relative;
+  overflow: hidden;
+  background-color: #d9d3c7;
+}
+
+.bi-editorial-frame img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transition: transform 0.75s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.bi-editorial-frame:hover img {
+  transform: scale(1.03);
+}
+
+/* ---------- Artist Cards ---------- */
+.bi-artist-card {
+  border: 1px solid var(--bi-hairline-dark);
+  background-color: var(--bi-surface);
+  transition: border-color 0.3s ease;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.bi-artist-card:hover {
+  border-color: rgba(200, 169, 126, 0.55);
+}
+
+.bi-artist-portrait {
+  aspect-ratio: 3 / 4;
+  overflow: hidden;
+  background-color: #151513;
+  position: relative;
+}
+
+.bi-artist-portrait img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center top;
+  transition: transform 0.75s cubic-bezier(0.22, 1, 0.36, 1), filter 0.5s ease;
+  filter: contrast(1.04);
+}
+
+.bi-artist-card:hover .bi-artist-portrait img {
+  transform: scale(1.04);
+}
+
+.bi-tag-dark {
+  font-family: var(--bi-font-mono);
+  font-size: 0.62rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  padding: 0.32rem 0.68rem;
+  border: 1px solid var(--bi-hairline-dark);
+  color: rgba(242, 238, 230, 0.8);
+  display: inline-block;
+}
+
+/* ---------- Portfolio Grid ---------- */
+.bi-filter-btn {
+  font-family: var(--bi-font-mono);
+  font-size: 0.66rem;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  padding: 0.5rem 1.05rem;
+  background-color: transparent;
+  border: 1px solid var(--bi-hairline-light);
+  color: var(--bi-muted-light);
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.bi-filter-btn:hover {
+  border-color: var(--bi-ink);
+  color: var(--bi-ink);
+}
+
+.bi-filter-btn.active {
+  background-color: var(--bi-ink);
+  border-color: var(--bi-ink);
+  color: var(--bi-bone);
+}
+
+.bi-work-card {
+  cursor: pointer;
+  border: none;
+  padding: 0;
+  background: transparent;
+  text-align: left;
+  width: 100%;
+  display: block;
+}
+
+.bi-work-image {
+  aspect-ratio: 3 / 4;
+  overflow: hidden;
+  background-color: #dfd9cd;
+  position: relative;
+}
+
+.bi-work-image img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform 0.7s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.bi-work-card:hover .bi-work-image img {
+  transform: scale(1.05);
+}
+
+.bi-work-overlay {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, transparent 55%, rgba(8, 8, 8, 0.72) 100%);
+  opacity: 0;
+  transition: opacity 0.3s ease;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  padding: 1.25rem;
+  color: var(--bi-bone);
+}
+
+.bi-work-card:hover .bi-work-overlay {
+  opacity: 1;
+}
+
+/* ---------- Booking Section (#book) ---------- */
+.bi-book-panel {
+  border: 1px solid var(--bi-hairline-dark);
+  background-color: var(--bi-surface);
+}
+
+.bi-step-tab {
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+  padding: 1rem 0.25rem;
+  color: var(--bi-muted-dark);
+  font-family: var(--bi-font-mono);
+  font-size: 0.68rem;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: color 0.2s ease, border-color 0.2s ease;
+}
+
+.bi-step-tab.active {
+  color: var(--bi-bone);
+  border-bottom-color: var(--bi-accent);
+}
+
+.bi-step-tab:hover {
+  color: var(--bi-bone);
+}
+
+.bi-field-label {
+  font-family: var(--bi-font-mono);
+  font-size: 0.64rem;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: rgba(242, 238, 230, 0.68);
+  margin-bottom: 0.45rem;
+  display: block;
+}
+
+.bi-input,
+.bi-select,
+.bi-textarea {
+  width: 100%;
+  background-color: var(--bi-surface-2);
+  border: 1px solid var(--bi-hairline-dark);
+  border-radius: 0;
+  color: var(--bi-bone);
+  padding: 0.78rem 0.95rem;
+  font-family: var(--bi-font-sans);
+  font-size: 0.93rem;
+  transition: border-color 0.2s ease, background-color 0.2s ease;
+}
+
+.bi-input:focus,
+.bi-select:focus,
+.bi-textarea:focus {
+  outline: none;
+  border-color: var(--bi-accent);
+  background-color: #1c1c19;
+  color: var(--bi-bone);
+}
+
+.bi-select option {
+  background-color: #141412;
+  color: var(--bi-bone);
+}
+
+.bi-choice-btn {
+  border: 1px solid var(--bi-hairline-dark);
+  background-color: transparent;
+  color: rgba(242, 238, 230, 0.78);
+  padding: 0.68rem 0.9rem;
+  font-family: var(--bi-font-mono);
+  font-size: 0.66rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  width: 100%;
+}
+
+.bi-choice-btn:hover {
+  border-color: rgba(242, 238, 230, 0.5);
+  color: var(--bi-bone);
+}
+
+.bi-choice-btn.active {
+  background-color: var(--bi-bone);
+  border-color: var(--bi-bone);
+  color: var(--bi-obsidian);
+}
+
+.bi-slot-btn {
+  border: 1px solid var(--bi-hairline-dark);
+  background-color: var(--bi-surface-2);
+  color: var(--bi-bone);
+  padding: 0.55rem 0.45rem;
+  font-family: var(--bi-font-mono);
+  font-size: 0.72rem;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  text-align: center;
+  width: 100%;
+}
+
+.bi-slot-btn:hover {
+  border-color: var(--bi-accent);
+  color: var(--bi-accent);
+}
+
+.bi-slot-btn.active {
+  background-color: var(--bi-accent);
+  border-color: var(--bi-accent);
+  color: var(--bi-obsidian);
+  font-weight: 700;
+}
+
+/* ---------- FAQ Accordion ---------- */
+.bi-accordion-item {
+  border-bottom: 1px solid var(--bi-hairline-light);
+}
+
+.bi-accordion-trigger {
+  width: 100%;
+  background: transparent;
+  border: none;
+  padding: 1.45rem 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1.5rem;
+  text-align: left;
+  color: var(--bi-ink);
+  cursor: pointer;
+}
+
+.bi-accordion-trigger:hover .bi-faq-q {
+  color: #6b5a42;
+}
+
+.bi-faq-q {
+  font-family: var(--bi-font-display);
+  font-size: clamp(1.25rem, 2.2vw, 1.65rem);
+  line-height: 1.2;
+  transition: color 0.2s ease;
+}
+
+/* ---------- Lightbox Modal ---------- */
+.bi-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1060;
+  background-color: rgba(8, 8, 8, 0.9);
+  backdrop-filter: blur(8px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.5rem;
+}
+
+.bi-modal-dialog {
+  background-color: var(--bi-surface);
+  border: 1px solid var(--bi-hairline-dark);
+  max-width: 980px;
+  width: 100%;
+  max-height: 92vh;
+  overflow-y: auto;
+  position: relative;
+}
+
+/* ---------- Mobile Offcanvas ---------- */
+.bi-drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1050;
+  background-color: rgba(8, 8, 8, 0.72);
+}
+
+.bi-drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(360px, 88vw);
+  z-index: 1055;
+  background-color: var(--bi-obsidian);
+  border-left: 1px solid var(--bi-hairline-dark);
+  padding: 2rem;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+/* ---------- Hours table ---------- */
+.bi-hours-row {
+  display: flex;
+  justify-content: space-between;
+  padding: 0.65rem 0;
+  border-bottom: 1px solid var(--bi-hairline-dark);
+  font-size: 0.88rem;
+}
+
+/* ---------- Auth Chips & Account Dropdown ---------- */
+.bi-style-chip {
+  font-family: var(--bi-font-mono);
+  font-size: 0.62rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  padding: 0.42rem 0.85rem;
+  background-color: transparent;
+  border: 1px solid var(--bi-hairline-dark);
+  color: rgba(242, 238, 230, 0.72);
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.bi-style-chip:hover {
+  border-color: rgba(242, 238, 230, 0.52);
+  color: var(--bi-bone);
+}
+
+.bi-style-chip.active {
+  background-color: var(--bi-accent);
+  border-color: var(--bi-accent);
+  color: var(--bi-obsidian);
+}
+
+.bi-account-dropdown {
+  position: absolute;
+  top: calc(100% + 0.65rem);
+  right: 0;
+  width: 260px;
+  padding: 1.15rem;
+  background-color: var(--bi-surface);
+  border: 1px solid var(--bi-hairline-dark);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+  z-index: 1040;
+}
+
+/* ---------- Perfume-Maison Editorial Footer ---------- */
+.bi-perfume-footer {
+  background-color: #070706;
+  color: var(--bi-bone);
+  border-top: 1px solid var(--bi-hairline-dark);
+  padding-top: 5.5rem;
+  overflow: hidden;
+  position: relative;
+}
+
+.bi-footer-heading {
+  font-family: var(--bi-font-mono);
+  font-size: 0.65rem;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--bi-accent);
+  margin-bottom: 1.25rem;
+  font-weight: 400;
+}
+
+.bi-footer-link {
+  color: rgba(242, 238, 230, 0.72);
+  text-decoration: none;
+  font-size: 0.9rem;
+  transition: color 0.2s ease;
+}
+
+.bi-footer-link:hover {
+  color: var(--bi-bone);
+}
+
+.bi-footer-newsletter {
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid rgba(242, 238, 230, 0.34);
+  padding-bottom: 0.5rem;
+  transition: border-color 0.25s ease;
+}
+
+.bi-footer-newsletter:focus-within {
+  border-bottom-color: var(--bi-accent);
+}
+
+.bi-footer-input {
+  flex: 1;
+  background: transparent;
+  border: none;
+  color: var(--bi-bone);
+  font-family: var(--bi-font-sans);
+  font-size: 0.95rem;
+  padding: 0.45rem 0;
+  outline: none;
+}
+
+.bi-footer-input::placeholder {
+  color: rgba(242, 238, 230, 0.42);
+}
+
+.bi-footer-submit {
+  background: transparent;
+  border: none;
+  color: var(--bi-bone);
+  padding: 0.35rem;
+  cursor: pointer;
+  transition: transform 0.2s ease, color 0.2s ease;
+}
+
+.bi-footer-submit:hover {
+  color: var(--bi-accent);
+  transform: translateX(4px);
+}
+
+.bi-social-orb {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  border: 1px solid rgba(242, 238, 230, 0.24);
+  color: var(--bi-bone);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+  transition: border-color 0.25s ease, background-color 0.25s ease, color 0.25s ease;
+}
+
+.bi-social-orb:hover {
+  border-color: var(--bi-accent);
+  background-color: var(--bi-accent);
+  color: var(--bi-obsidian);
+}
+
+.bi-footer-utility {
+  border-top: 1px solid var(--bi-hairline-dark);
+  padding: 1.5rem 0;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+}
+
+.bi-footer-legal {
+  font-family: var(--bi-font-mono);
+  font-size: 0.62rem;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: rgba(242, 238, 230, 0.48);
+  text-decoration: none;
+  transition: color 0.2s ease;
+}
+
+.bi-footer-legal:hover {
+  color: var(--bi-bone);
+}
+
+.bi-back-top {
+  background: transparent;
+  border: none;
+  color: rgba(242, 238, 230, 0.72);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.65rem;
+  cursor: pointer;
+  padding: 0;
+  transition: color 0.2s ease;
+}
+
+.bi-back-top:hover {
+  color: var(--bi-bone);
+}
+
+.bi-back-top-circle {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 1px solid rgba(242, 238, 230, 0.28);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: border-color 0.25s ease, background-color 0.25s ease, color 0.25s ease;
+}
+
+.bi-back-top:hover .bi-back-top-circle {
+  border-color: var(--bi-accent);
+  background-color: var(--bi-accent);
+  color: var(--bi-obsidian);
+}
+
+.bi-footer-wordmark-wrap {
+  padding: 1.25rem 1rem 0;
+  text-align: center;
+  user-select: none;
+  overflow: hidden;
+}
+
+.bi-footer-wordmark {
+  font-family: var(--bi-font-display);
+  font-size: clamp(4.2rem, 20.5vw, 22rem);
+  font-weight: 400;
+  line-height: 0.78;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: rgba(242, 238, 230, 0.92);
+  white-space: nowrap;
+  background: linear-gradient(180deg, rgba(242, 238, 230, 0.96) 0%, rgba(200, 169, 126, 0.42) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bi-marquee-track {
+    animation: none;
+  }
+  html {
+    scroll-behavior: auto;
+  }
+}
