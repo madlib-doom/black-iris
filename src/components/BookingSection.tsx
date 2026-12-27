@@ -3,6 +3,7 @@ import { ArrowRight, ArrowLeft, CheckCircle2, Clock, ShieldCheck, Upload, Video,
 import type { ArtistProfile, BookingDraft, Studio, StudioHour } from '../types/database';
 import { computeCandidateSlots, formatTime12 } from '../lib/dataService';
 import { FLASK_API_URL } from '../lib/supabase';
+import { MpesaDepositPanel } from './MpesaDepositPanel';
 import {
   ALLOWED_IMAGE_TYPES,
   MAX_IMAGE_BYTES,
@@ -320,6 +321,13 @@ export function BookingSection({
                       </div>
                     </div>
                   </div>
+                  {confirmation.deposit > 0 ? (
+                    <MpesaDepositPanel
+                      bookingReference={confirmation.reference}
+                      depositUsd={confirmation.deposit}
+                      initialPhone={draft.customerPhone}
+                    />
+                  ) : null}
                   <button
                     type="button"
                     className="btn-bi-ghost"

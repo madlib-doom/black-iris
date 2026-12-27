@@ -921,6 +921,15 @@ h1, h2, h3, h4, .font-display {
   -webkit-text-fill-color: transparent;
 }
 
+.spin {
+  animation: bi-spin 1s linear infinite;
+}
+
+@keyframes bi-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .bi-marquee-track {
     animation: none;

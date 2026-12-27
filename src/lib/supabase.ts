@@ -14,6 +14,7 @@ export const supabase = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
   },
 });
 
+export const SUPABASE_FUNCTIONS_URL = `${SUPABASE_URL.replace(/\/$/, '')}/functions/v1`;
 export const FLASK_API_URL = (import.meta.env.VITE_FLASK_API_URL || '').replace(/\/$/, '');
 
 // Maps seeded DB relative image paths to bundled editorial photography in /public/images
