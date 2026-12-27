@@ -1,4 +1,5 @@
 import { supabase } from './supabase';
+import { getLocalNowInTimezone, isRealCalendarDate } from './validation';
 import type {
   ArtistAvailability,
   ArtistProfile,
@@ -212,37 +213,54 @@ export async function fetchStudioData(): Promise<StudioPayload> {
 }
 
 /**
- * Generates candidate time slots client-side from an artist's real recurring
- * `artist_availability` schedule in Supabase (server-side validation and GiST
- * exclusion run atomically inside PostgreSQL `fn_create_appointment`).
+ * Generates valid candidate time slots from an artist's recurring schedule,
+ * respecting studio timezone, studio closed days, accepting-bookings status,
+ * and filtering out times that have already passed today.
  */
 export function computeCandidateSlots(
   artist: ArtistProfile | null,
   dateStr: string,
   durationMinutes: number,
+  studioTimezone = 'UTC',
+  studioHours: StudioHour[] = [],
   stepMinutes = 30
 ): string[] {
-  if (!artist || !dateStr) return [];
-  const parsed = new Date(`${dateStr}T00:00:00`);
-  if (Number.isNaN(parsed.getTime())) return [];
+  if (!artist || !artist.is_accepting_bookings || !isRealCalendarDate(dateStr)) return [];
+  if (durationMinutes < 15 || durationMinutes > 720) return [];
 
-  // JS Sunday=0..Saturday=6 -> ISO Monday=1..Sunday=7
-  const jsDay = parsed.getDay();
-  const isoDay = jsDay === 0 ? 7 : jsDay;
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const utcDay = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+  const isoDay = utcDay === 0 ? 7 : utcDay; // ISO Monday=1..Sunday=7
+
+  const studioDay = studioHours.find((h) => h.day_of_week === isoDay);
+  if (studioDay?.is_closed) return [];
 
   const windows = artist.availability.filter((w) => w.is_available && w.day_of_week === isoDay);
   if (windows.length === 0) return [];
+
+  const nowLocal = getLocalNowInTimezone(studioTimezone);
+  if (dateStr < nowLocal.dateIso) return [];
+  const isToday = dateStr === nowLocal.dateIso;
+
+  const studioOpenMin = studioDay?.open_time
+    ? Number(studioDay.open_time.split(':')[0]) * 60 + Number(studioDay.open_time.split(':')[1] || 0)
+    : 0;
+  const studioCloseMin = studioDay?.close_time
+    ? Number(studioDay.close_time.split(':')[0]) * 60 + Number(studioDay.close_time.split(':')[1] || 0)
+    : 24 * 60;
 
   const slots: string[] = [];
   for (const win of windows) {
     const [sh, sm] = win.start_time.split(':').map(Number);
     const [eh, em] = win.end_time.split(':').map(Number);
-    let cursor = sh * 60 + (sm || 0);
-    const end = eh * 60 + (em || 0);
+    let cursor = Math.max(sh * 60 + (sm || 0), studioOpenMin);
+    const end = Math.min(eh * 60 + (em || 0), studioCloseMin);
     while (cursor + durationMinutes <= end) {
-      const hh = String(Math.floor(cursor / 60)).padStart(2, '0');
-      const mm = String(cursor % 60).padStart(2, '0');
-      slots.push(`${hh}:${mm}`);
+      if (!isToday || cursor > nowLocal.minutes) {
+        const hh = String(Math.floor(cursor / 60)).padStart(2, '0');
+        const mm = String(cursor % 60).padStart(2, '0');
+        slots.push(`${hh}:${mm}`);
+      }
       cursor += stepMinutes;
     }
   }

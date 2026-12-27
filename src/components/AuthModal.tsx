@@ -1,6 +1,14 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Eye, EyeOff, CheckCircle2, X } from 'lucide-react';
 import { supabase } from '../lib/supabase';
+import {
+  getLocalNowInTimezone,
+  isValidEmail,
+  isValidOptionalPhone,
+  subtractYearsFromIso,
+  validateDateOfBirth,
+  validatePassword,
+} from '../lib/validation';
 import type { TattooCategory } from '../types/database';
 
 export interface AuthProfile {
@@ -17,6 +25,8 @@ export interface AuthProfile {
 interface AuthModalProps {
   mode: 'signin' | 'register';
   categories: TattooCategory[];
+  minClientAge: number;
+  studioTimezone: string;
   onSwitchMode: (mode: 'signin' | 'register') => void;
   onClose: () => void;
   onAuthenticated: (profile: AuthProfile) => void;
@@ -43,8 +53,8 @@ function friendlyAuthError(message: string): string {
   if (lower.includes('email not confirmed')) {
     return 'Please check your inbox and confirm your email address before signing in.';
   }
-  if (lower.includes('password') && lower.includes('6')) {
-    return 'Please choose a password with at least 8 characters.';
+  if (lower.includes('password')) {
+    return 'Please choose a password with at least 8 characters including letters and a number.';
   }
   if (lower.includes('rate limit') || lower.includes('too many')) {
     return 'Too many attempts right now. Please wait a moment and try again.';
@@ -64,7 +74,10 @@ export function extractAuthProfile(user: {
   return {
     id: user.id,
     email: user.email ?? '',
-    fullName: typeof meta.full_name === 'string' ? meta.full_name : (user.email?.split('@')[0] ?? 'Member'),
+    fullName:
+      typeof meta.full_name === 'string' && meta.full_name.trim()
+        ? meta.full_name.trim()
+        : (user.email?.split('@')[0] ?? 'Member'),
     phone: typeof meta.phone === 'string' ? meta.phone : '',
     dateOfBirth: typeof meta.date_of_birth === 'string' ? meta.date_of_birth : '',
     preferredStyles: Array.isArray(meta.preferred_styles)
@@ -75,7 +88,15 @@ export function extractAuthProfile(user: {
   };
 }
 
-export function AuthModal({ mode, categories, onSwitchMode, onClose, onAuthenticated }: AuthModalProps) {
+export function AuthModal({
+  mode,
+  categories,
+  minClientAge,
+  studioTimezone,
+  onSwitchMode,
+  onClose,
+  onAuthenticated,
+}: AuthModalProps) {
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -90,6 +111,23 @@ export function AuthModal({ mode, categories, onSwitchMode, onClose, onAuthentic
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
+  const todayInStudio = useMemo(
+    () => getLocalNowInTimezone(studioTimezone).dateIso,
+    [studioTimezone]
+  );
+  const maxDobIso = useMemo(
+    () => subtractYearsFromIso(todayInStudio, minClientAge),
+    [todayInStudio, minClientAge]
+  );
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
+
   function toggleStyle(slug: string) {
     setPreferredStyles((prev) =>
       prev.includes(slug) ? prev.filter((s) => s !== slug) : [...prev, slug]
@@ -102,26 +140,33 @@ export function AuthModal({ mode, categories, onSwitchMode, onClose, onAuthentic
     setNotice(null);
 
     const cleanEmail = email.trim().toLowerCase();
-    if (!cleanEmail || !cleanEmail.includes('@')) {
+    if (!isValidEmail(cleanEmail)) {
       setError('Please enter a valid email address.');
       return;
     }
-    if (!password) {
-      setError('Please enter your password.');
-      return;
-    }
 
-    if (mode === 'register') {
-      if (!fullName.trim()) {
+    if (mode === 'signin') {
+      if (!password) {
+        setError('Please enter your password.');
+        return;
+      }
+    } else {
+      if (fullName.trim().length < 2) {
         setError('Please enter your full name.');
         return;
       }
-      if (password.length < 8) {
-        setError('Please create a password with at least 8 characters.');
+      const pwError = validatePassword(password);
+      if (pwError) {
+        setError(pwError);
         return;
       }
-      if (!dateOfBirth) {
-        setError('Please enter your date of birth.');
+      if (!isValidOptionalPhone(phone)) {
+        setError('Please enter a valid phone number, or leave it blank.');
+        return;
+      }
+      const dobError = validateDateOfBirth(dateOfBirth, todayInStudio, minClientAge, 'account');
+      if (dobError) {
+        setError(dobError);
         return;
       }
     }
@@ -142,14 +187,16 @@ export function AuthModal({ mode, categories, onSwitchMode, onClose, onAuthentic
           onClose();
         }
       } else {
+        const redirectTo = `${window.location.origin}/`;
         const { data, error: signUpErr } = await supabase.auth.signUp({
           email: cleanEmail,
           password,
           options: {
+            emailRedirectTo: redirectTo,
             data: {
               full_name: fullName.trim(),
               phone: phone.trim() || null,
-              date_of_birth: dateOfBirth || null,
+              date_of_birth: dateOfBirth,
               preferred_styles: preferredStyles,
               referral_source: referralSource || null,
               marketing_opt_in: marketingOptIn,
@@ -158,6 +205,11 @@ export function AuthModal({ mode, categories, onSwitchMode, onClose, onAuthentic
         });
         if (signUpErr) {
           setError(friendlyAuthError(signUpErr.message));
+          return;
+        }
+        // Supabase returns an empty identities array when email already exists under enumeration protection
+        if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+          setError('An account with this email already exists. Try signing in instead.');
           return;
         }
         if (data.session && data.user) {
@@ -186,7 +238,7 @@ export function AuthModal({ mode, categories, onSwitchMode, onClose, onAuthentic
     >
       <div
         className="bi-modal-dialog p-4 p-md-5"
-        style={{ maxWidth: mode === 'register' ? '620px' : '480px' }}
+        style={{ maxWidth: mode === 'register' ? '640px' : '480px' }}
         onClick={(e) => e.stopPropagation()}
       >
         <button
@@ -239,7 +291,10 @@ export function AuthModal({ mode, categories, onSwitchMode, onClose, onAuthentic
 
         {notice ? (
           <div className="py-3">
-            <div className="d-flex align-items-start gap-3 p-3 mb-4" style={{ border: '1px solid rgba(200,169,126,0.45)', backgroundColor: 'rgba(200,169,126,0.08)' }}>
+            <div
+              className="d-flex align-items-start gap-3 p-3 mb-4"
+              style={{ border: '1px solid rgba(200,169,126,0.45)', backgroundColor: 'rgba(200,169,126,0.08)' }}
+            >
               <CheckCircle2 size={20} className="flex-shrink-0 mt-1" style={{ color: 'var(--bi-accent)' }} />
               <div style={{ color: 'var(--bi-bone)', lineHeight: 1.6 }}>{notice}</div>
             </div>
@@ -308,7 +363,11 @@ export function AuthModal({ mode, categories, onSwitchMode, onClose, onAuthentic
                     type={showPassword ? 'text' : 'password'}
                     autoComplete={mode === 'signin' ? 'current-password' : 'new-password'}
                     className="bi-input pe-5"
-                    placeholder={mode === 'register' ? 'Minimum 8 characters' : 'Enter your password'}
+                    placeholder={
+                      mode === 'register'
+                        ? '8+ characters with letters & a number'
+                        : 'Enter your password'
+                    }
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     required
@@ -329,7 +388,7 @@ export function AuthModal({ mode, categories, onSwitchMode, onClose, onAuthentic
                 <>
                   <div className="col-sm-6">
                     <label className="bi-field-label" htmlFor="auth-phone">
-                      Phone Number
+                      Phone Number (Optional)
                     </label>
                     <input
                       id="auth-phone"
@@ -343,12 +402,14 @@ export function AuthModal({ mode, categories, onSwitchMode, onClose, onAuthentic
                   </div>
                   <div className="col-sm-6">
                     <label className="bi-field-label" htmlFor="auth-dob">
-                      Date of Birth (18+)
+                      Date of Birth ({minClientAge}+ Required)
                     </label>
                     <input
                       id="auth-dob"
                       type="date"
                       className="bi-input"
+                      min="1900-01-01"
+                      max={maxDobIso}
                       value={dateOfBirth}
                       onChange={(e) => setDateOfBirth(e.target.value)}
                       required
@@ -358,7 +419,7 @@ export function AuthModal({ mode, categories, onSwitchMode, onClose, onAuthentic
                   <div className="col-12">
                     <span className="bi-field-label">Styles You Love (Personalize Your Experience)</span>
                     <div className="d-flex flex-wrap gap-2">
-                      {categories.slice(0, 8).map((cat) => {
+                      {categories.map((cat) => {
                         const active = preferredStyles.includes(cat.slug);
                         return (
                           <button
@@ -394,7 +455,10 @@ export function AuthModal({ mode, categories, onSwitchMode, onClose, onAuthentic
                   </div>
 
                   <div className="col-12">
-                    <label className="d-flex align-items-start gap-2 small" style={{ color: 'rgba(242,238,230,0.78)', cursor: 'pointer', lineHeight: 1.55 }}>
+                    <label
+                      className="d-flex align-items-start gap-2 small"
+                      style={{ color: 'rgba(242,238,230,0.78)', cursor: 'pointer', lineHeight: 1.55 }}
+                    >
                       <input
                         type="checkbox"
                         className="mt-1"

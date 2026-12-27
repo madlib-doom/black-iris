@@ -10,13 +10,18 @@ import { Footer } from './components/Footer';
 import { AuthModal, extractAuthProfile, type AuthProfile } from './components/AuthModal';
 import { fetchStudioData } from './lib/dataService';
 import { supabase } from './lib/supabase';
+import { addDaysToIso, getLocalNowInTimezone } from './lib/validation';
 import type { BookingDraft, StudioPayload } from './types/database';
 
-function nextOpenDateIso(): string {
-  const d = new Date();
-  d.setDate(d.getDate() + 2);
-  if (d.getDay() === 1) d.setDate(d.getDate() + 1);
-  return d.toISOString().split('T')[0];
+function nextOpenDateIso(timezone = 'America/New_York'): string {
+  const { dateIso } = getLocalNowInTimezone(timezone);
+  let candidate = addDaysToIso(dateIso, 2);
+  const [y, m, d] = candidate.split('-').map(Number);
+  // Skip Monday (studio closed)
+  if (new Date(Date.UTC(y, m - 1, d)).getUTCDay() === 1) {
+    candidate = addDaysToIso(candidate, 1);
+  }
+  return candidate;
 }
 
 export default function App() {
@@ -24,6 +29,7 @@ export default function App() {
   const [selectedArtistSlug, setSelectedArtistSlug] = useState<string>('all');
   const [currentUser, setCurrentUser] = useState<AuthProfile | null>(null);
   const [authModalMode, setAuthModalMode] = useState<'signin' | 'register' | null>(null);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [draft, setDraft] = useState<BookingDraft>({
     artistId: null,
     appointmentType: 'tattoo_session',
@@ -48,35 +54,62 @@ export default function App() {
       .then((payload) => {
         if (!mounted) return;
         setData(payload);
-        if (payload.artists.length > 0) {
-          setDraft((prev) => ({
-            ...prev,
-            artistId: prev.artistId ?? payload.artists[0].id,
-          }));
-        }
+        const preferredArtist =
+          payload.artists.find((a) => a.is_accepting_bookings) ?? payload.artists[0];
+        setDraft((prev) => ({
+          ...prev,
+          artistId: prev.artistId ?? preferredArtist?.id ?? null,
+          date: nextOpenDateIso(payload.studio.timezone),
+        }));
       })
       .catch(() => {
         // Silent graceful fallback
       });
 
-    supabase.auth.getSession().then(({ data: sessionData }) => {
-      if (!mounted || !sessionData.session?.user) return;
-      const profile = extractAuthProfile(sessionData.session.user);
+    const syncUserToDraft = (profile: AuthProfile) => {
       setCurrentUser(profile);
       setDraft((prev) => ({
         ...prev,
-        customerName: prev.customerName || profile.fullName,
-        customerEmail: prev.customerEmail || profile.email,
-        customerPhone: prev.customerPhone || profile.phone,
-        dateOfBirth: prev.dateOfBirth || profile.dateOfBirth,
+        customerName: profile.fullName || prev.customerName,
+        customerEmail: profile.email || prev.customerEmail,
+        customerPhone: profile.phone || prev.customerPhone,
+        dateOfBirth: profile.dateOfBirth || prev.dateOfBirth,
       }));
+    };
+
+    // Detect return from email verification link before Supabase strips the URL hash
+    const rawHash = window.location.hash || '';
+    const returnedFromVerification =
+      rawHash.includes('type=signup') ||
+      rawHash.includes('access_token=') ||
+      window.location.search.includes('code=');
+    const hasLinkError =
+      rawHash.includes('error_code=') || window.location.search.includes('error_code=');
+
+    if (hasLinkError) {
+      setToastMessage('That verification link has expired or was already used. Please sign in or request a new one.');
+      window.history.replaceState({}, document.title, window.location.pathname);
+    }
+
+    supabase.auth.getSession().then(({ data: sessionData }) => {
+      if (!mounted) return;
+      if (sessionData.session?.user) {
+        syncUserToDraft(extractAuthProfile(sessionData.session.user));
+        if (returnedFromVerification) {
+          setToastMessage('Your email is verified — welcome to Black Iris.');
+          window.history.replaceState({}, document.title, window.location.pathname);
+        }
+      }
     });
 
-    const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
+    const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
       if (!mounted) return;
       if (session?.user) {
-        const profile = extractAuthProfile(session.user);
-        setCurrentUser(profile);
+        syncUserToDraft(extractAuthProfile(session.user));
+        if (event === 'SIGNED_IN' && returnedFromVerification) {
+          setToastMessage('Your email is verified — welcome to Black Iris.');
+          window.history.replaceState({}, document.title, window.location.pathname);
+        }
       } else {
         setCurrentUser(null);
       }
@@ -106,6 +139,13 @@ export default function App() {
   async function handleSignOut() {
     await supabase.auth.signOut();
     setCurrentUser(null);
+    setDraft((prev) => ({
+      ...prev,
+      customerName: '',
+      customerEmail: '',
+      customerPhone: '',
+      dateOfBirth: '',
+    }));
   }
 
   function handleBookArtist(artistId: number) {
@@ -166,6 +206,7 @@ export default function App() {
         />
         <BookingSection
           studio={data.studio}
+          hours={data.hours}
           artists={data.artists}
           draft={draft}
           currentUser={currentUser}
@@ -176,10 +217,52 @@ export default function App() {
       </main>
       <Footer studio={data.studio} hours={data.hours} />
 
+      {toastMessage ? (
+        <div
+          role="status"
+          style={{
+            position: 'fixed',
+            bottom: '1.5rem',
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 1080,
+            maxWidth: 'min(520px, 92vw)',
+            padding: '0.9rem 1.35rem',
+            backgroundColor: '#141412',
+            border: '1px solid rgba(200, 169, 126, 0.55)',
+            color: 'var(--bi-bone)',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '1rem',
+            boxShadow: '0 20px 50px rgba(0, 0, 0, 0.55)',
+          }}
+        >
+          <span className="small">{toastMessage}</span>
+          <button
+            type="button"
+            onClick={() => setToastMessage(null)}
+            aria-label="Dismiss message"
+            style={{
+              background: 'transparent',
+              border: 'none',
+              color: 'var(--bi-accent)',
+              cursor: 'pointer',
+              fontSize: '0.72rem',
+              letterSpacing: '0.14em',
+              textTransform: 'uppercase',
+            }}
+          >
+            Close
+          </button>
+        </div>
+      ) : null}
+
       {authModalMode ? (
         <AuthModal
           mode={authModalMode}
           categories={data.categories}
+          minClientAge={data.studio.min_client_age}
+          studioTimezone={data.studio.timezone}
           onSwitchMode={setAuthModalMode}
           onClose={() => setAuthModalMode(null)}
           onAuthenticated={handleAuthenticated}

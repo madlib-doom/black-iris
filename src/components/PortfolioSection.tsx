@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ArrowUpRight, Star, X } from 'lucide-react';
 import type { ArtistProfile, Review, TattooCategory, TattooDesign } from '../types/database';
 import { resolveMediaUrl } from '../lib/supabase';
@@ -24,6 +24,15 @@ export function PortfolioSection({
 }: PortfolioSectionProps) {
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [activeDesign, setActiveDesign] = useState<TattooDesign | null>(null);
+
+  useEffect(() => {
+    if (!activeDesign) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setActiveDesign(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeDesign]);
 
   const usedCategories = useMemo(() => {
     const usedIds = new Set(designs.map((d) => d.category_id));
@@ -160,8 +169,8 @@ export function PortfolioSection({
                 </div>
               </div>
               <div className="col-lg-8">
-                {reviews.slice(0, 2).map((review) => (
-                  <blockquote key={review.id} className="mb-0">
+                {reviews.slice(0, 2).map((review, idx) => (
+                  <blockquote key={review.id} className={idx === 0 && reviews.length > 1 ? 'mb-4' : 'mb-0'}>
                     <div className="d-flex gap-1 mb-2" style={{ color: '#6b5a42' }}>
                       {Array.from({ length: review.rating }).map((_, i) => (
                         <Star key={i} size={13} fill="currentColor" />

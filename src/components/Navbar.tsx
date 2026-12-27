@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Menu, X, ArrowUpRight, User, LogOut } from 'lucide-react';
 import type { AuthProfile } from './AuthModal';
 
@@ -22,12 +22,33 @@ export function Navbar({ studioName, city, stateRegion, currentUser, onOpenAuth,
   const [scrolled, setScrolled] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const dropdownRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 40);
     onScroll();
     window.addEventListener('scroll', onScroll, { passive: true });
     return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setMenuOpen(false);
+        setAccountMenuOpen(false);
+      }
+    };
+    const onClickOutside = (e: MouseEvent) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
+        setAccountMenuOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    document.addEventListener('mousedown', onClickOutside);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('mousedown', onClickOutside);
+    };
   }, []);
 
   const shortBrand = studioName.replace(/\s*Tattoo\s*Studio\s*/i, '').trim() || 'Black Iris';
@@ -52,7 +73,7 @@ export function Navbar({ studioName, city, stateRegion, currentUser, onOpenAuth,
 
           <div className="d-none d-lg-flex align-items-center gap-3">
             {currentUser ? (
-              <div className="position-relative">
+              <div className="position-relative" ref={dropdownRef}>
                 <button
                   type="button"
                   className="btn-bi-ghost"

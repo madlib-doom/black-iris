@@ -1,12 +1,24 @@
 import { useMemo, useState } from 'react';
-import { ArrowRight, ArrowLeft, CheckCircle2, Clock, ShieldCheck, Upload, Video } from 'lucide-react';
-import type { ArtistProfile, BookingDraft, Studio } from '../types/database';
+import { ArrowRight, ArrowLeft, CheckCircle2, Clock, ShieldCheck, Upload, Video, X } from 'lucide-react';
+import type { ArtistProfile, BookingDraft, Studio, StudioHour } from '../types/database';
 import { computeCandidateSlots, formatTime12 } from '../lib/dataService';
 import { FLASK_API_URL } from '../lib/supabase';
+import {
+  ALLOWED_IMAGE_TYPES,
+  MAX_IMAGE_BYTES,
+  MAX_REFERENCE_FILES,
+  addDaysToIso,
+  getLocalNowInTimezone,
+  isValidEmail,
+  isValidOptionalPhone,
+  subtractYearsFromIso,
+  validateDateOfBirth,
+} from '../lib/validation';
 import type { AuthProfile } from './AuthModal';
 
 interface BookingSectionProps {
   studio: Studio;
+  hours: StudioHour[];
   artists: ArtistProfile[];
   draft: BookingDraft;
   currentUser: AuthProfile | null;
@@ -24,6 +36,7 @@ const SIZE_OPTIONS: { value: BookingDraft['estimatedSize']; label: string; minut
 
 export function BookingSection({
   studio,
+  hours,
   artists,
   draft,
   currentUser,
@@ -32,21 +45,42 @@ export function BookingSection({
 }: BookingSectionProps) {
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [error, setError] = useState<string | null>(null);
+  const [fileError, setFileError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [confirmation, setConfirmation] = useState<{
     reference: string;
     deposit: number;
     email: string;
+    submittedLive: boolean;
   } | null>(null);
 
-  const selectedArtist = useMemo(
-    () => artists.find((a) => a.id === draft.artistId) ?? artists[0] ?? null,
-    [artists, draft.artistId]
+  const selectedArtist = useMemo(() => {
+    const found = artists.find((a) => a.id === draft.artistId);
+    if (found) return found;
+    return artists.find((a) => a.is_accepting_bookings) ?? artists[0] ?? null;
+  }, [artists, draft.artistId]);
+
+  const nowStudio = useMemo(() => getLocalNowInTimezone(studio.timezone), [studio.timezone]);
+  const todayIso = nowStudio.dateIso;
+  const maxDateIso = useMemo(
+    () => addDaysToIso(todayIso, studio.booking_window_days),
+    [todayIso, studio.booking_window_days]
+  );
+  const maxDobIso = useMemo(
+    () => subtractYearsFromIso(todayIso, studio.min_client_age),
+    [todayIso, studio.min_client_age]
   );
 
   const slots = useMemo(
-    () => computeCandidateSlots(selectedArtist, draft.date, draft.durationMinutes),
-    [selectedArtist, draft.date, draft.durationMinutes]
+    () =>
+      computeCandidateSlots(
+        selectedArtist,
+        draft.date,
+        draft.durationMinutes,
+        studio.timezone,
+        hours
+      ),
+    [selectedArtist, draft.date, draft.durationMinutes, studio.timezone, hours]
   );
 
   const estimatedPrice = useMemo(() => {
@@ -61,33 +95,89 @@ export function BookingSection({
     return Math.round(((estimatedPrice * studio.deposit_percent) / 100) * 100) / 100;
   }, [estimatedPrice, studio.deposit_percent]);
 
-  const todayIso = new Date().toISOString().split('T')[0];
-  const maxDateIso = useMemo(() => {
-    const d = new Date();
-    d.setDate(d.getDate() + studio.booking_window_days);
-    return d.toISOString().split('T')[0];
-  }, [studio.booking_window_days]);
-
   function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
-    const files = Array.from(e.target.files ?? []).slice(0, 5);
-    onChangeDraft({ referenceFiles: files.map((f) => f.name) });
+    setFileError(null);
+    const incoming = Array.from(e.target.files ?? []);
+    e.target.value = '';
+    if (incoming.length === 0) return;
+
+    const valid: string[] = [];
+    for (const file of incoming) {
+      if (!ALLOWED_IMAGE_TYPES.has(file.type)) {
+        setFileError('Only JPEG, PNG, and WebP images are supported.');
+        continue;
+      }
+      if (file.size > MAX_IMAGE_BYTES) {
+        setFileError('Each reference image must be 5 MB or smaller.');
+        continue;
+      }
+      valid.push(file.name);
+    }
+
+    const merged = [...draft.referenceFiles, ...valid];
+    if (merged.length > MAX_REFERENCE_FILES) {
+      setFileError(`You can attach up to ${MAX_REFERENCE_FILES} reference images.`);
+    }
+    onChangeDraft({ referenceFiles: merged.slice(0, MAX_REFERENCE_FILES) });
   }
 
-  function validateStep(target: 1 | 2 | 3): boolean {
+  function removeFile(index: number) {
+    onChangeDraft({
+      referenceFiles: draft.referenceFiles.filter((_, i) => i !== index),
+    });
+  }
+
+  function handleSelectSize(opt: (typeof SIZE_OPTIONS)[number]) {
+    const newDuration = draft.appointmentType === 'consultation' ? 45 : opt.minutes;
+    const stillValidSlots = computeCandidateSlots(
+      selectedArtist,
+      draft.date,
+      newDuration,
+      studio.timezone,
+      hours
+    );
+    const keepStart = draft.startTime && stillValidSlots.includes(draft.startTime);
+    onChangeDraft({
+      estimatedSize: opt.value,
+      durationMinutes: newDuration,
+      startTime: keepStart ? draft.startTime : '',
+    });
+    if (draft.startTime && !keepStart) {
+      setStep(1);
+      setError(
+        `A ${opt.label.toLowerCase()} piece needs ${newDuration} minutes, which extends past closing from your previous start time. Please choose a new time.`
+      );
+    }
+  }
+
+  function validateStep(target: 1 | 2 | 3, jumpOnError = true): boolean {
     setError(null);
     if (target >= 2) {
-      if (!selectedArtist) {
-        setError('Please choose an artist to continue.');
+      if (!selectedArtist || !selectedArtist.is_accepting_bookings) {
+        if (jumpOnError) setStep(1);
+        setError('Please choose an artist who is currently accepting bookings.');
         return false;
       }
-      if (!draft.date || !draft.startTime) {
-        setError('Please select a date and an available start time.');
+      if (!draft.date || draft.date < todayIso || draft.date > maxDateIso) {
+        if (jumpOnError) setStep(1);
+        setError(`Please select a date within the next ${studio.booking_window_days} days.`);
+        return false;
+      }
+      if (!draft.startTime || !slots.includes(draft.startTime)) {
+        if (jumpOnError) setStep(1);
+        setError('Please select an available start time for your chosen date and duration.');
         return false;
       }
     }
     if (target >= 3) {
-      if (!draft.bodyPlacement.trim() || !draft.tattooDescription.trim()) {
-        setError('Please share your placement and a short description of your tattoo.');
+      if (draft.bodyPlacement.trim().length < 2) {
+        if (jumpOnError) setStep(2);
+        setError('Please tell us where on the body you would like your tattoo placed.');
+        return false;
+      }
+      if (draft.tattooDescription.trim().length < 10) {
+        if (jumpOnError) setStep(2);
+        setError('Please share a brief description of your concept (at least 10 characters).');
         return false;
       }
     }
@@ -96,18 +186,28 @@ export function BookingSection({
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!validateStep(3)) return;
-    if (!draft.customerName.trim() || !draft.customerEmail.trim() || !draft.dateOfBirth) {
-      setError('Please enter your full name, email address, and date of birth.');
+    if (!validateStep(3, true)) return;
+
+    if (draft.customerName.trim().length < 2) {
+      setError('Please enter your full name.');
       return;
     }
-
-    const dob = new Date(`${draft.dateOfBirth}T00:00:00`);
-    const apptDate = new Date(`${draft.date}T00:00:00`);
-    const minEligible = new Date(dob);
-    minEligible.setFullYear(minEligible.getFullYear() + studio.min_client_age);
-    if (apptDate < minEligible) {
-      setError(`Guests must be at least ${studio.min_client_age} years old on the date of their session.`);
+    if (!isValidEmail(draft.customerEmail)) {
+      setError('Please enter a valid email address.');
+      return;
+    }
+    if (!isValidOptionalPhone(draft.customerPhone)) {
+      setError('Please enter a valid phone number, or leave it blank.');
+      return;
+    }
+    const dobError = validateDateOfBirth(
+      draft.dateOfBirth,
+      draft.date,
+      studio.min_client_age,
+      'appointment'
+    );
+    if (dobError) {
+      setError(dobError);
       return;
     }
 
@@ -125,32 +225,33 @@ export function BookingSection({
             is_virtual: draft.isVirtual,
             start_at: `${draft.date}T${draft.startTime}`,
             duration_minutes: draft.durationMinutes,
-            tattoo_description: draft.tattooDescription,
-            body_placement: draft.bodyPlacement,
+            tattoo_description: draft.tattooDescription.trim(),
+            body_placement: draft.bodyPlacement.trim(),
             estimated_size: draft.estimatedSize,
             estimated_price: estimatedPrice,
-            customer_notes: draft.customerNotes,
+            customer_notes: draft.customerNotes.trim(),
           }),
         });
         if (!res.ok) {
-          throw new Error('That time slot may no longer be available. Please choose another time and try again.');
+          throw new Error('slot_unavailable');
         }
         const body = await res.json();
         setConfirmation({
           reference: `BI-${body.appointment?.id ?? Date.now().toString().slice(-5)}`,
           deposit: depositDue,
           email: draft.customerEmail.trim(),
+          submittedLive: true,
         });
       } else {
-        await new Promise((r) => setTimeout(r, 420));
         setConfirmation({
           reference: `BI-${Date.now().toString().slice(-6)}`,
           deposit: depositDue,
           email: draft.customerEmail.trim(),
+          submittedLive: false,
         });
       }
     } catch {
-      setError('We could not send your request right now. Please try another time or contact the studio directly.');
+      setError('That time slot may no longer be available. Please choose another time or call the studio.');
     } finally {
       setSubmitting(false);
     }
@@ -182,16 +283,18 @@ export function BookingSection({
                 <div className="py-4">
                   <div className="d-inline-flex align-items-center gap-2 mb-3" style={{ color: 'var(--bi-accent)' }}>
                     <CheckCircle2 size={22} />
-                    <span className="font-mono-label">Request Received · {confirmation.reference}</span>
+                    <span className="font-mono-label">
+                      {confirmation.submittedLive ? 'Request Received' : 'Session Brief Ready'} ·{' '}
+                      {confirmation.reference}
+                    </span>
                   </div>
                   <h3 className="font-display mb-3" style={{ fontSize: '2.5rem', lineHeight: 1.05 }}>
-                    Thank You — Your Session Brief Is <em>With Us</em>.
+                    Thank You — Your Session Brief Is <em>Ready</em>.
                   </h3>
                   <p className="mb-4" style={{ color: 'rgba(242,238,230,0.74)', lineHeight: 1.75, maxWidth: '560px' }}>
-                    {selectedArtist?.display_name || 'Your chosen artist'} and our concierge team
-                    will review your request and follow up at{' '}
-                    <strong style={{ color: 'var(--bi-bone)' }}>{confirmation.email}</strong> within{' '}
-                    {studio.pending_hold_hours} hours.
+                    {confirmation.submittedLive
+                      ? `${selectedArtist?.display_name || 'Your chosen artist'} and our concierge team will review your request and follow up at ${confirmation.email} within ${studio.pending_hold_hours} hours.`
+                      : `Your details have been checked against ${selectedArtist?.display_name || "your artist"}'s schedule and studio eligibility guidelines. To finalize and lock in your deposit directly, please call us at ${studio.phone || '+1-555-0100'} or email ${studio.email || 'hello@blackiristattoo.example'} referencing ${confirmation.reference}.`}
                   </p>
                   <div className="row g-3 mb-4 pt-3" style={{ borderTop: '1px solid var(--bi-hairline-dark)' }}>
                     <div className="col-sm-4">
@@ -229,7 +332,7 @@ export function BookingSection({
                   </button>
                 </div>
               ) : (
-                <form onSubmit={handleSubmit}>
+                <form onSubmit={handleSubmit} noValidate>
                   <div className="d-flex gap-4 mb-4" style={{ borderBottom: '1px solid var(--bi-hairline-dark)' }}>
                     <button
                       type="button"
@@ -241,14 +344,14 @@ export function BookingSection({
                     <button
                       type="button"
                       className={`bi-step-tab${step === 2 ? ' active' : ''}`}
-                      onClick={() => validateStep(2) && setStep(2)}
+                      onClick={() => validateStep(2, true) && setStep(2)}
                     >
                       02 · Concept
                     </button>
                     <button
                       type="button"
                       className={`bi-step-tab${step === 3 ? ' active' : ''}`}
-                      onClick={() => validateStep(3) && setStep(3)}
+                      onClick={() => validateStep(3, true) && setStep(3)}
                     >
                       03 · Details
                     </button>
@@ -283,8 +386,9 @@ export function BookingSection({
                           }
                         >
                           {artists.map((a) => (
-                            <option key={a.id} value={a.id}>
+                            <option key={a.id} value={a.id} disabled={!a.is_accepting_bookings}>
                               {a.display_name} (${a.hourly_rate}/hr)
+                              {a.is_accepting_bookings ? '' : ' — Waitlist'}
                             </option>
                           ))}
                         </select>
@@ -413,7 +517,7 @@ export function BookingSection({
                         <button
                           type="button"
                           className="btn-bi-primary"
-                          onClick={() => validateStep(2) && setStep(2)}
+                          onClick={() => validateStep(2, true) && setStep(2)}
                         >
                           Continue to Concept
                           <ArrowRight size={14} />
@@ -432,13 +536,7 @@ export function BookingSection({
                               <button
                                 type="button"
                                 className={`bi-choice-btn${draft.estimatedSize === opt.value ? ' active' : ''}`}
-                                onClick={() =>
-                                  onChangeDraft({
-                                    estimatedSize: opt.value,
-                                    durationMinutes:
-                                      draft.appointmentType === 'consultation' ? 45 : opt.minutes,
-                                  })
-                                }
+                                onClick={() => handleSelectSize(opt)}
                               >
                                 {opt.label}
                               </button>
@@ -477,7 +575,7 @@ export function BookingSection({
 
                       <div className="col-12">
                         <label className="bi-field-label" htmlFor="book-refs">
-                          Reference Images (Private · up to 5)
+                          Reference Images (Private · up to {MAX_REFERENCE_FILES})
                         </label>
                         <label
                           htmlFor="book-refs"
@@ -491,7 +589,7 @@ export function BookingSection({
                           <Upload size={18} style={{ color: 'var(--bi-accent)' }} className="mb-2" />
                           <span className="small" style={{ color: 'rgba(242,238,230,0.82)' }}>
                             {draft.referenceFiles.length
-                              ? `${draft.referenceFiles.length} photo(s) attached`
+                              ? `${draft.referenceFiles.length} of ${MAX_REFERENCE_FILES} photo(s) attached`
                               : 'Attach JPEG, PNG, or WebP inspiration images (max 5 MB each)'}
                           </span>
                           <span className="font-mono-label mt-1" style={{ fontSize: '0.58rem', color: 'var(--bi-muted-dark)' }}>
@@ -506,6 +604,33 @@ export function BookingSection({
                             onChange={handleFileChange}
                           />
                         </label>
+                        {fileError ? (
+                          <div className="small mt-2" style={{ color: '#f7d4ce' }}>
+                            {fileError}
+                          </div>
+                        ) : null}
+                        {draft.referenceFiles.length > 0 ? (
+                          <div className="d-flex flex-wrap gap-2 mt-2">
+                            {draft.referenceFiles.map((name, idx) => (
+                              <span
+                                key={`${name}-${idx}`}
+                                className="bi-tag-dark d-inline-flex align-items-center gap-2"
+                                style={{ textTransform: 'none', letterSpacing: '0.02em' }}
+                              >
+                                {name}
+                                <button
+                                  type="button"
+                                  className="btn p-0 border-0 d-inline-flex"
+                                  style={{ color: 'rgba(242,238,230,0.65)' }}
+                                  aria-label={`Remove ${name}`}
+                                  onClick={() => removeFile(idx)}
+                                >
+                                  <X size={12} />
+                                </button>
+                              </span>
+                            ))}
+                          </div>
+                        ) : null}
                       </div>
 
                       <div className="col-12 d-flex justify-content-between pt-2">
@@ -516,7 +641,7 @@ export function BookingSection({
                         <button
                           type="button"
                           className="btn-bi-primary"
-                          onClick={() => validateStep(3) && setStep(3)}
+                          onClick={() => validateStep(3, true) && setStep(3)}
                         >
                           Continue to Details
                           <ArrowRight size={14} />
@@ -586,7 +711,7 @@ export function BookingSection({
                       </div>
                       <div className="col-md-6">
                         <label className="bi-field-label" htmlFor="book-phone">
-                          Phone Number
+                          Phone Number (Optional)
                         </label>
                         <input
                           id="book-phone"
@@ -605,6 +730,8 @@ export function BookingSection({
                           id="book-dob"
                           type="date"
                           className="bi-input"
+                          min="1900-01-01"
+                          max={maxDobIso}
                           value={draft.dateOfBirth}
                           onChange={(e) => onChangeDraft({ dateOfBirth: e.target.value })}
                         />

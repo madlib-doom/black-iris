@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { ArrowRight, ArrowUp, Check, Instagram, Mail, MapPin, Phone } from 'lucide-react';
 import type { Studio, StudioHour } from '../types/database';
 import { DAY_SHORT, formatTime12 } from '../lib/dataService';
+import { isValidEmail } from '../lib/validation';
 
 interface FooterProps {
   studio: Studio;
@@ -35,13 +36,18 @@ function summarizeHours(hours: StudioHour[]): { label: string; value: string }[]
 export function Footer({ studio, hours }: FooterProps) {
   const [email, setEmail] = useState('');
   const [subscribed, setSubscribed] = useState(false);
+  const [emailError, setEmailError] = useState<string | null>(null);
 
   const groupedHours = summarizeHours(hours);
   const shortBrand = studio.name.replace(/\s*Tattoo\s*Studio\s*/i, '').trim() || 'Black Iris';
 
   function handleSubscribe(e: React.FormEvent) {
     e.preventDefault();
-    if (!email.trim() || !email.includes('@')) return;
+    if (!isValidEmail(email)) {
+      setEmailError('Please enter a valid email address.');
+      return;
+    }
+    setEmailError(null);
     setSubscribed(true);
     setEmail('');
   }
@@ -79,22 +85,32 @@ export function Footer({ studio, hours }: FooterProps) {
                 </span>
               </div>
             ) : (
-              <form onSubmit={handleSubscribe} className="bi-footer-newsletter">
-                <label htmlFor="footer-email" className="visually-hidden">
-                  Email address
-                </label>
-                <input
-                  id="footer-email"
-                  type="email"
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="Enter your email"
-                  className="bi-footer-input"
-                />
-                <button type="submit" className="bi-footer-submit" aria-label="Subscribe">
-                  <ArrowRight size={17} />
-                </button>
+              <form onSubmit={handleSubscribe} noValidate>
+                <div className="bi-footer-newsletter">
+                  <label htmlFor="footer-email" className="visually-hidden">
+                    Email address
+                  </label>
+                  <input
+                    id="footer-email"
+                    type="email"
+                    required
+                    value={email}
+                    onChange={(e) => {
+                      setEmail(e.target.value);
+                      if (emailError) setEmailError(null);
+                    }}
+                    placeholder="Enter your email"
+                    className="bi-footer-input"
+                  />
+                  <button type="submit" className="bi-footer-submit" aria-label="Subscribe">
+                    <ArrowRight size={17} />
+                  </button>
+                </div>
+                {emailError ? (
+                  <div className="small mt-2" style={{ color: '#f7d4ce' }}>
+                    {emailError}
+                  </div>
+                ) : null}
               </form>
             )}
           </div>
