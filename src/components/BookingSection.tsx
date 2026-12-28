@@ -16,13 +16,18 @@ import {
   validateDateOfBirth,
 } from '../lib/validation';
 import type { AuthProfile } from './AuthModal';
+import type { SavedConfirmation } from '../lib/session';
 
 interface BookingSectionProps {
   studio: Studio;
   hours: StudioHour[];
   artists: ArtistProfile[];
   draft: BookingDraft;
+  step: 1 | 2 | 3;
+  confirmation: SavedConfirmation | null;
   currentUser: AuthProfile | null;
+  onStepChange: (step: 1 | 2 | 3) => void;
+  onConfirmationChange: (confirmation: SavedConfirmation | null) => void;
   onOpenAuth: (mode: 'signin' | 'register') => void;
   onChangeDraft: (patch: Partial<BookingDraft>) => void;
 }
@@ -40,20 +45,17 @@ export function BookingSection({
   hours,
   artists,
   draft,
+  step,
+  confirmation,
   currentUser,
+  onStepChange,
+  onConfirmationChange,
   onOpenAuth,
   onChangeDraft,
 }: BookingSectionProps) {
-  const [step, setStep] = useState<1 | 2 | 3>(1);
   const [error, setError] = useState<string | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [confirmation, setConfirmation] = useState<{
-    reference: string;
-    deposit: number;
-    email: string;
-    submittedLive: boolean;
-  } | null>(null);
 
   const selectedArtist = useMemo(() => {
     const found = artists.find((a) => a.id === draft.artistId);
@@ -144,7 +146,7 @@ export function BookingSection({
       startTime: keepStart ? draft.startTime : '',
     });
     if (draft.startTime && !keepStart) {
-      setStep(1);
+      onStepChange(1);
       setError(
         `A ${opt.label.toLowerCase()} piece needs ${newDuration} minutes, which extends past closing from your previous start time. Please choose a new time.`
       );
@@ -155,29 +157,29 @@ export function BookingSection({
     setError(null);
     if (target >= 2) {
       if (!selectedArtist || !selectedArtist.is_accepting_bookings) {
-        if (jumpOnError) setStep(1);
+        if (jumpOnError) onStepChange(1);
         setError('Please choose an artist who is currently accepting bookings.');
         return false;
       }
       if (!draft.date || draft.date < todayIso || draft.date > maxDateIso) {
-        if (jumpOnError) setStep(1);
+        if (jumpOnError) onStepChange(1);
         setError(`Please select a date within the next ${studio.booking_window_days} days.`);
         return false;
       }
       if (!draft.startTime || !slots.includes(draft.startTime)) {
-        if (jumpOnError) setStep(1);
+        if (jumpOnError) onStepChange(1);
         setError('Please select an available start time for your chosen date and duration.');
         return false;
       }
     }
     if (target >= 3) {
       if (draft.bodyPlacement.trim().length < 2) {
-        if (jumpOnError) setStep(2);
+        if (jumpOnError) onStepChange(2);
         setError('Please tell us where on the body you would like your tattoo placed.');
         return false;
       }
       if (draft.tattooDescription.trim().length < 10) {
-        if (jumpOnError) setStep(2);
+        if (jumpOnError) onStepChange(2);
         setError('Please share a brief description of your concept (at least 10 characters).');
         return false;
       }
@@ -237,14 +239,14 @@ export function BookingSection({
           throw new Error('slot_unavailable');
         }
         const body = await res.json();
-        setConfirmation({
+        onConfirmationChange({
           reference: `BI-${body.appointment?.id ?? Date.now().toString().slice(-5)}`,
           deposit: depositDue,
           email: draft.customerEmail.trim(),
           submittedLive: true,
         });
       } else {
-        setConfirmation({
+        onConfirmationChange({
           reference: `BI-${Date.now().toString().slice(-6)}`,
           deposit: depositDue,
           email: draft.customerEmail.trim(),
@@ -326,14 +328,31 @@ export function BookingSection({
                       bookingReference={confirmation.reference}
                       depositUsd={confirmation.deposit}
                       initialPhone={draft.customerPhone}
+                      initialCheckoutId={confirmation.mpesaCheckoutId}
+                      initialMode={confirmation.mpesaMode}
+                      initialAmountKes={confirmation.mpesaAmountKes}
+                      onPaymentStateChange={(st) => {
+                        if (
+                          confirmation.mpesaCheckoutId !== st.checkoutId ||
+                          confirmation.mpesaMode !== st.mode ||
+                          confirmation.mpesaAmountKes !== st.amountKes
+                        ) {
+                          onConfirmationChange({
+                            ...confirmation,
+                            mpesaCheckoutId: st.checkoutId,
+                            mpesaMode: st.mode,
+                            mpesaAmountKes: st.amountKes,
+                          });
+                        }
+                      }}
                     />
                   ) : null}
                   <button
                     type="button"
                     className="btn-bi-ghost"
                     onClick={() => {
-                      setConfirmation(null);
-                      setStep(1);
+                      onConfirmationChange(null);
+                      onStepChange(1);
                     }}
                   >
                     Start Another Request
@@ -345,21 +364,21 @@ export function BookingSection({
                     <button
                       type="button"
                       className={`bi-step-tab${step === 1 ? ' active' : ''}`}
-                      onClick={() => setStep(1)}
+                      onClick={() => onStepChange(1)}
                     >
                       01 · Artist &amp; Time
                     </button>
                     <button
                       type="button"
                       className={`bi-step-tab${step === 2 ? ' active' : ''}`}
-                      onClick={() => validateStep(2, true) && setStep(2)}
+                      onClick={() => validateStep(2, true) && onStepChange(2)}
                     >
                       02 · Concept
                     </button>
                     <button
                       type="button"
                       className={`bi-step-tab${step === 3 ? ' active' : ''}`}
-                      onClick={() => validateStep(3, true) && setStep(3)}
+                      onClick={() => validateStep(3, true) && onStepChange(3)}
                     >
                       03 · Details
                     </button>
@@ -525,7 +544,7 @@ export function BookingSection({
                         <button
                           type="button"
                           className="btn-bi-primary"
-                          onClick={() => validateStep(2, true) && setStep(2)}
+                          onClick={() => validateStep(2, true) && onStepChange(2)}
                         >
                           Continue to Concept
                           <ArrowRight size={14} />
@@ -642,14 +661,14 @@ export function BookingSection({
                       </div>
 
                       <div className="col-12 d-flex justify-content-between pt-2">
-                        <button type="button" className="btn-bi-ghost" onClick={() => setStep(1)}>
+                        <button type="button" className="btn-bi-ghost" onClick={() => onStepChange(1)}>
                           <ArrowLeft size={14} />
                           Back
                         </button>
                         <button
                           type="button"
                           className="btn-bi-primary"
-                          onClick={() => validateStep(3, true) && setStep(3)}
+                          onClick={() => validateStep(3, true) && onStepChange(3)}
                         >
                           Continue to Details
                           <ArrowRight size={14} />
@@ -759,7 +778,7 @@ export function BookingSection({
                       </div>
 
                       <div className="col-12 d-flex justify-content-between pt-2">
-                        <button type="button" className="btn-bi-ghost" onClick={() => setStep(2)}>
+                        <button type="button" className="btn-bi-ghost" onClick={() => onStepChange(2)}>
                           <ArrowLeft size={14} />
                           Back
                         </button>

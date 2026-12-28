@@ -6,9 +6,19 @@ interface MpesaDepositPanelProps {
   bookingReference: string;
   depositUsd: number;
   initialPhone?: string;
+  initialCheckoutId?: string | null;
+  initialMode?: 'simulation' | 'sandbox' | 'production';
+  initialAmountKes?: string;
+  onPaymentStateChange?: (state: {
+    checkoutId: string | null;
+    mode: 'simulation' | 'sandbox' | 'production';
+    amountKes: string;
+  }) => void;
 }
 
 type PaymentPhase = 'idle' | 'sending' | 'pending' | 'succeeded' | 'failed' | 'cancelled';
+
+const POLL_TIMEOUT_MS = 90_000;
 
 function isValidKenyanPhone(raw: string): boolean {
   const digits = raw.replace(/\D/g, '');
@@ -27,49 +37,92 @@ function generateMockReceipt(): string {
   return out;
 }
 
+function formatDarajaDate(): number {
+  const now = new Date(Date.now() + 3 * 60 * 60 * 1000);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return Number(
+    `${now.getUTCFullYear()}${pad(now.getUTCMonth() + 1)}${pad(now.getUTCDate())}` +
+      `${pad(now.getUTCHours())}${pad(now.getUTCMinutes())}${pad(now.getUTCSeconds())}`
+  );
+}
+
+function friendlyResultMessage(code: string | number | null | undefined, desc?: string | null): string {
+  const c = String(code ?? '');
+  if (c === '1032') return 'The payment prompt was cancelled on the phone.';
+  if (c === '1037') return 'The payment prompt timed out before a PIN was entered. Please unlock your phone and try again.';
+  if (c === '1') return 'Insufficient M-Pesa balance to complete this deposit.';
+  if (c === '2001') return 'An incorrect M-Pesa PIN was entered. Please try again.';
+  if (desc && desc.length < 140) return desc;
+  return 'The payment could not be completed. Please try again.';
+}
+
 export function MpesaDepositPanel({
   bookingReference,
   depositUsd,
   initialPhone = '',
+  initialCheckoutId = null,
+  initialMode = 'simulation',
+  initialAmountKes = '1',
+  onPaymentStateChange,
 }: MpesaDepositPanelProps) {
   const [phone, setPhone] = useState(initialPhone);
-  // Default to KES 1 for safe sandbox testing; user may adjust
-  const [amountKes, setAmountKes] = useState<string>('1');
-  const [phase, setPhase] = useState<PaymentPhase>('idle');
-  const [checkoutId, setCheckoutId] = useState<string | null>(null);
-  const [mode, setMode] = useState<'simulation' | 'sandbox' | 'production'>('simulation');
+  const [amountKes, setAmountKes] = useState<string>(initialAmountKes || '1');
+  const [phase, setPhase] = useState<PaymentPhase>(initialCheckoutId ? 'pending' : 'idle');
+  const [checkoutId, setCheckoutId] = useState<string | null>(initialCheckoutId);
+  const [mode, setMode] = useState<'simulation' | 'sandbox' | 'production'>(initialMode);
   const [receipt, setReceipt] = useState<string | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(
+    initialCheckoutId ? 'Checking the status of your previous M-Pesa request…' : null
+  );
   const [error, setError] = useState<string | null>(null);
   const [simLoading, setSimLoading] = useState(false);
+
+  // Persist active payment state so session expiry/reload resumes automatically
+  useEffect(() => {
+    onPaymentStateChange?.({ checkoutId, mode, amountKes });
+  }, [checkoutId, mode, amountKes]);
 
   // Poll live status from mpesa-status Edge Function while awaiting PIN
   useEffect(() => {
     if (phase !== 'pending' || !checkoutId) return;
     let active = true;
-    const interval = window.setInterval(async () => {
+    const startedAt = Date.now();
+
+    const checkStatus = async () => {
       try {
         const res = await fetch(
           `${SUPABASE_FUNCTIONS_URL}/mpesa-status?checkoutRequestId=${encodeURIComponent(checkoutId)}`
         );
         if (!res.ok || !active) return;
         const data = await res.json();
+        if (data.mode) setMode(data.mode);
         if (data.status === 'succeeded') {
           setPhase('succeeded');
           setReceipt(data.receiptNumber || null);
           setMessage('Deposit confirmed. Your receipt is ready below.');
         } else if (data.status === 'cancelled') {
           setPhase('cancelled');
-          setMessage('The payment prompt was cancelled on the phone.');
+          setMessage(friendlyResultMessage(data.resultCode || '1032', data.resultDesc));
         } else if (data.status === 'failed') {
           setPhase('failed');
-          setMessage(data.resultDesc || 'The payment could not be completed.');
+          setMessage(friendlyResultMessage(data.resultCode, data.resultDesc));
+        } else if (data.mode !== 'simulation' && Date.now() - startedAt >= POLL_TIMEOUT_MS) {
+          setPhase('failed');
+          setMessage(
+            'We did not receive confirmation yet. If you did not see a prompt on your phone, unlock it and try again.'
+          );
+        } else if (data.mode === 'simulation') {
+          setMessage(
+            'Test mode is active — no prompt was sent to your phone yet. Use the test controls below to simulate the response.'
+          );
         }
       } catch {
         // Keep polling quietly on transient network hiccups
       }
-    }, 3000);
+    };
 
+    checkStatus();
+    const interval = window.setInterval(checkStatus, 3000);
     return () => {
       active = false;
       window.clearInterval(interval);
@@ -82,7 +135,7 @@ export function MpesaDepositPanel({
     setMessage(null);
 
     if (!isValidKenyanPhone(phone)) {
-      setError('Enter a valid M-Pesa phone number (e.g. 0712345678 or 254712345678).');
+      setError('Enter a valid Safaricom M-Pesa phone number (e.g. 0712345678 or 254712345678).');
       return;
     }
     const amt = Math.round(Number(amountKes));
@@ -112,7 +165,11 @@ export function MpesaDepositPanel({
 
       setCheckoutId(data.checkoutRequestId);
       setMode(data.mode || 'simulation');
-      setMessage(data.message || 'Check your phone and enter your M-Pesa PIN.');
+      setMessage(
+        data.mode === 'simulation'
+          ? 'Test mode is active — no prompt was sent to your phone yet. Use the test controls below to simulate the response.'
+          : data.message || 'Check your phone now and enter your M-Pesa PIN.'
+      );
       setPhase('pending');
     } catch {
       setPhase('idle');
@@ -145,7 +202,7 @@ export function MpesaDepositPanel({
                       Item: [
                         { Name: 'Amount', Value: Math.round(Number(amountKes)) },
                         { Name: 'MpesaReceiptNumber', Value: mockReceipt },
-                        { Name: 'TransactionDate', Value: 20261227180000 },
+                        { Name: 'TransactionDate', Value: formatDarajaDate() },
                       ],
                     },
                   }
@@ -155,7 +212,6 @@ export function MpesaDepositPanel({
         }),
       });
 
-      // Immediately refresh status after webhook callback
       const statusRes = await fetch(
         `${SUPABASE_FUNCTIONS_URL}/mpesa-status?checkoutRequestId=${encodeURIComponent(checkoutId)}`
       );
@@ -174,6 +230,13 @@ export function MpesaDepositPanel({
     } finally {
       setSimLoading(false);
     }
+  }
+
+  function resetToIdle() {
+    setPhase('idle');
+    setCheckoutId(null);
+    setMessage(null);
+    setError(null);
   }
 
   return (
@@ -227,11 +290,7 @@ export function MpesaDepositPanel({
             type="button"
             className="btn-bi-ghost"
             style={{ padding: '0.55rem 1.1rem' }}
-            onClick={() => {
-              setPhase('idle');
-              setCheckoutId(null);
-              setMessage(null);
-            }}
+            onClick={resetToIdle}
           >
             Try Again
           </button>
@@ -253,7 +312,7 @@ export function MpesaDepositPanel({
           {mode === 'simulation' ? (
             <div className="pt-3" style={{ borderTop: '1px solid var(--bi-hairline-dark)' }}>
               <div className="font-mono-label mb-2" style={{ fontSize: '0.58rem', color: 'var(--bi-accent)' }}>
-                Test Controls (No Real Charge)
+                Test Mode Controls (No Prompt Sent · No Real Charge)
               </div>
               <div className="d-flex flex-wrap gap-2">
                 <button
@@ -274,9 +333,28 @@ export function MpesaDepositPanel({
                 >
                   Simulate Cancelled
                 </button>
+                <button
+                  type="button"
+                  className="btn-bi-ghost"
+                  style={{ padding: '0.55rem 1rem' }}
+                  onClick={resetToIdle}
+                >
+                  New Request
+                </button>
               </div>
             </div>
-          ) : null}
+          ) : (
+            <div className="pt-2">
+              <button
+                type="button"
+                className="btn-bi-ghost"
+                style={{ padding: '0.45rem 0.9rem' }}
+                onClick={resetToIdle}
+              >
+                Send Prompt Again
+              </button>
+            </div>
+          )}
         </div>
       ) : null}
 

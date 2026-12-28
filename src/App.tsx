@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Navbar } from './components/Navbar';
 import { Hero } from './components/Hero';
 import { StudioIntro } from './components/StudioIntro';
@@ -11,30 +11,37 @@ import { AuthModal, extractAuthProfile, type AuthProfile } from './components/Au
 import { fetchStudioData } from './lib/dataService';
 import { supabase } from './lib/supabase';
 import { addDaysToIso, getLocalNowInTimezone } from './lib/validation';
+import {
+  clearResumeState,
+  clearSessionStarted,
+  getRemainingSessionMs,
+  getSessionStartedAt,
+  isSessionExpired,
+  loadResumeState,
+  markSessionStarted,
+  saveResumeState,
+  type SavedConfirmation,
+} from './lib/session';
 import type { BookingDraft, StudioPayload } from './types/database';
+
+const TRACKED_SECTIONS = ['studio', 'artists', 'portfolio', 'book', 'faq'];
 
 function nextOpenDateIso(timezone = 'America/New_York'): string {
   const { dateIso } = getLocalNowInTimezone(timezone);
   let candidate = addDaysToIso(dateIso, 2);
   const [y, m, d] = candidate.split('-').map(Number);
-  // Skip Monday (studio closed)
   if (new Date(Date.UTC(y, m - 1, d)).getUTCDay() === 1) {
     candidate = addDaysToIso(candidate, 1);
   }
   return candidate;
 }
 
-export default function App() {
-  const [data, setData] = useState<StudioPayload | null>(null);
-  const [selectedArtistSlug, setSelectedArtistSlug] = useState<string>('all');
-  const [currentUser, setCurrentUser] = useState<AuthProfile | null>(null);
-  const [authModalMode, setAuthModalMode] = useState<'signin' | 'register' | null>(null);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
-  const [draft, setDraft] = useState<BookingDraft>({
+function emptyDraft(timezone = 'America/New_York'): BookingDraft {
+  return {
     artistId: null,
     appointmentType: 'tattoo_session',
     isVirtual: false,
-    date: nextOpenDateIso(),
+    date: nextOpenDateIso(timezone),
     startTime: '',
     durationMinutes: 180,
     estimatedSize: 'medium',
@@ -46,10 +53,158 @@ export default function App() {
     customerPhone: '',
     dateOfBirth: '',
     referenceFiles: [],
-  });
+  };
+}
 
+export default function App() {
+  const initialResume = useRef(loadResumeState()).current;
+
+  const [data, setData] = useState<StudioPayload | null>(null);
+  const [selectedArtistSlug, setSelectedArtistSlug] = useState<string>(
+    initialResume?.selectedArtistSlug || 'all'
+  );
+  const [bookingStep, setBookingStep] = useState<1 | 2 | 3>(initialResume?.step ?? 1);
+  const [confirmation, setConfirmation] = useState<SavedConfirmation | null>(
+    initialResume?.confirmation ?? null
+  );
+  const [activeSection, setActiveSection] = useState<string>(
+    initialResume?.activeSection || 'top'
+  );
+  const [draft, setDraft] = useState<BookingDraft>(() =>
+    initialResume?.draft ? { ...emptyDraft(), ...initialResume.draft } : emptyDraft()
+  );
+
+  const [currentUser, setCurrentUser] = useState<AuthProfile | null>(null);
+  const [authModalMode, setAuthModalMode] = useState<'signin' | 'register' | null>(null);
+  const [authInitialEmail, setAuthInitialEmail] = useState<string>(
+    initialResume?.lastEmail || ''
+  );
+  const [authReasonMessage, setAuthReasonMessage] = useState<string | null>(null);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  const latestStateRef = useRef({
+    bookingStep,
+    draft,
+    selectedArtistSlug,
+    activeSection,
+    confirmation,
+    lastEmail: authInitialEmail,
+  });
+  latestStateRef.current = {
+    bookingStep,
+    draft,
+    selectedArtistSlug,
+    activeSection,
+    confirmation,
+    lastEmail: currentUser?.email || authInitialEmail,
+  };
+
+  // Persist workspace state continuously so reload or 6-hour re-login resumes cleanly
+  useEffect(() => {
+    saveResumeState({
+      step: bookingStep,
+      draft,
+      selectedArtistSlug,
+      activeSection,
+      confirmation,
+      lastEmail: currentUser?.email || authInitialEmail,
+      savedAt: Date.now(),
+    });
+  }, [bookingStep, draft, selectedArtistSlug, activeSection, confirmation, currentUser, authInitialEmail]);
+
+  // Track which section the user was last viewing
+  useEffect(() => {
+    if (!data) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting && entry.target.id) {
+            setActiveSection(entry.target.id);
+          }
+        }
+      },
+      { rootMargin: '-35% 0px -50% 0px' }
+    );
+    for (const id of TRACKED_SECTIONS) {
+      const el = document.getElementById(id);
+      if (el) observer.observe(el);
+    }
+    return () => observer.disconnect();
+  }, [data]);
+
+  // Restore scroll position once after data loads if user had an active workspace section
+  const restoredScrollRef = useRef(false);
+  useEffect(() => {
+    if (!data || restoredScrollRef.current) return;
+    restoredScrollRef.current = true;
+    const target = initialResume?.activeSection;
+    if (target && target !== 'top' && TRACKED_SECTIONS.includes(target)) {
+      window.setTimeout(() => {
+        document.getElementById(target)?.scrollIntoView({ behavior: 'auto' });
+      }, 80);
+    }
+  }, [data, initialResume]);
+
+  // Enforce 6-hour session expiry & Supabase auth lifecycle
   useEffect(() => {
     let mounted = true;
+    let expiryTimer: number | null = null;
+
+    const clearTimer = () => {
+      if (expiryTimer !== null) {
+        window.clearTimeout(expiryTimer);
+        expiryTimer = null;
+      }
+    };
+
+    const forceExpireSession = async (emailToPrefill?: string) => {
+      clearTimer();
+      // Preserve current workspace before clearing auth
+      const snapshot = latestStateRef.current;
+      saveResumeState({
+        step: snapshot.bookingStep,
+        draft: snapshot.draft,
+        selectedArtistSlug: snapshot.selectedArtistSlug,
+        activeSection: snapshot.activeSection,
+        confirmation: snapshot.confirmation,
+        lastEmail: emailToPrefill || snapshot.lastEmail,
+        savedAt: Date.now(),
+      });
+      await supabase.auth.signOut().catch(() => {});
+      clearSessionStarted();
+      if (!mounted) return;
+      setCurrentUser(null);
+      if (emailToPrefill) setAuthInitialEmail(emailToPrefill);
+      setAuthReasonMessage(
+        'For your security, your session expired after 6 hours. Sign back in to pick up right where you left off.'
+      );
+      setAuthModalMode('signin');
+    };
+
+    const scheduleExpiry = (email?: string) => {
+      clearTimer();
+      const remaining = getRemainingSessionMs();
+      if (remaining <= 0) {
+        void forceExpireSession(email);
+        return;
+      }
+      expiryTimer = window.setTimeout(() => {
+        void forceExpireSession(email);
+      }, remaining);
+    };
+
+    const syncUserToDraft = (profile: AuthProfile) => {
+      setCurrentUser(profile);
+      setAuthInitialEmail(profile.email);
+      setDraft((prev) => ({
+        ...prev,
+        customerName: prev.customerName || profile.fullName,
+        customerEmail: prev.customerEmail || profile.email,
+        customerPhone: prev.customerPhone || profile.phone,
+        dateOfBirth: prev.dateOfBirth || profile.dateOfBirth,
+      }));
+    };
+
     fetchStudioData()
       .then((payload) => {
         if (!mounted) return;
@@ -59,25 +214,13 @@ export default function App() {
         setDraft((prev) => ({
           ...prev,
           artistId: prev.artistId ?? preferredArtist?.id ?? null,
-          date: nextOpenDateIso(payload.studio.timezone),
+          date: prev.date || nextOpenDateIso(payload.studio.timezone),
         }));
       })
       .catch(() => {
         // Silent graceful fallback
       });
 
-    const syncUserToDraft = (profile: AuthProfile) => {
-      setCurrentUser(profile);
-      setDraft((prev) => ({
-        ...prev,
-        customerName: profile.fullName || prev.customerName,
-        customerEmail: profile.email || prev.customerEmail,
-        customerPhone: profile.phone || prev.customerPhone,
-        dateOfBirth: profile.dateOfBirth || prev.dateOfBirth,
-      }));
-    };
-
-    // Detect return from email verification link before Supabase strips the URL hash
     const rawHash = window.location.hash || '';
     const returnedFromVerification =
       rawHash.includes('type=signup') ||
@@ -87,36 +230,65 @@ export default function App() {
       rawHash.includes('error_code=') || window.location.search.includes('error_code=');
 
     if (hasLinkError) {
-      setToastMessage('That verification link has expired or was already used. Please sign in or request a new one.');
+      setToastMessage(
+        'That verification link has expired or was already used. Please sign in or request a new one.'
+      );
       window.history.replaceState({}, document.title, window.location.pathname);
     }
 
     supabase.auth.getSession().then(({ data: sessionData }) => {
       if (!mounted) return;
-      if (sessionData.session?.user) {
-        syncUserToDraft(extractAuthProfile(sessionData.session.user));
-        if (returnedFromVerification) {
-          setToastMessage('Your email is verified — welcome to Black Iris.');
-          window.history.replaceState({}, document.title, window.location.pathname);
-        }
+      const user = sessionData.session?.user;
+      if (!user) return;
+
+      if (isSessionExpired()) {
+        void forceExpireSession(user.email);
+        return;
+      }
+
+      if (!getSessionStartedAt()) {
+        markSessionStarted();
+      }
+
+      syncUserToDraft(extractAuthProfile(user));
+      scheduleExpiry(user.email);
+
+      if (returnedFromVerification) {
+        setToastMessage('Your email is verified — welcome to Black Iris.');
+        window.history.replaceState({}, document.title, window.location.pathname);
       }
     });
 
     const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
       if (!mounted) return;
-      if (session?.user) {
+      if (event === 'SIGNED_IN' && session?.user) {
+        if (!getSessionStartedAt() || isSessionExpired()) {
+          markSessionStarted();
+        }
         syncUserToDraft(extractAuthProfile(session.user));
-        if (event === 'SIGNED_IN' && returnedFromVerification) {
+        scheduleExpiry(session.user.email);
+        if (returnedFromVerification) {
           setToastMessage('Your email is verified — welcome to Black Iris.');
           window.history.replaceState({}, document.title, window.location.pathname);
         }
-      } else {
+      } else if (event === 'SIGNED_OUT') {
+        clearTimer();
         setCurrentUser(null);
       }
     });
 
+    // Re-check expiry whenever the user returns to the tab or wakes their device
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible' && getSessionStartedAt() && isSessionExpired()) {
+        void forceExpireSession(latestStateRef.current.lastEmail);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
     return () => {
       mounted = false;
+      clearTimer();
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       sub.subscription.unsubscribe();
     };
   }, []);
@@ -126,29 +298,46 @@ export default function App() {
   }
 
   function handleAuthenticated(profile: AuthProfile) {
+    markSessionStarted();
     setCurrentUser(profile);
+    setAuthInitialEmail(profile.email);
+    setAuthReasonMessage(null);
     setDraft((prev) => ({
       ...prev,
-      customerName: profile.fullName || prev.customerName,
-      customerEmail: profile.email || prev.customerEmail,
-      customerPhone: profile.phone || prev.customerPhone,
-      dateOfBirth: profile.dateOfBirth || prev.dateOfBirth,
+      customerName: prev.customerName || profile.fullName,
+      customerEmail: prev.customerEmail || profile.email,
+      customerPhone: prev.customerPhone || profile.phone,
+      dateOfBirth: prev.dateOfBirth || profile.dateOfBirth,
     }));
+
+    // Automatically bring the user right back to the section where they left off
+    const resumeTarget = activeSection;
+    if (resumeTarget && resumeTarget !== 'top' && TRACKED_SECTIONS.includes(resumeTarget)) {
+      window.setTimeout(() => {
+        document.getElementById(resumeTarget)?.scrollIntoView({ behavior: 'smooth' });
+      }, 150);
+    }
+    if (confirmation || draft.tattooDescription || draft.startTime) {
+      setToastMessage('Welcome back — we resumed your session right where you left off.');
+    }
   }
 
   async function handleSignOut() {
     await supabase.auth.signOut();
+    clearSessionStarted();
+    clearResumeState(true);
     setCurrentUser(null);
+    setConfirmation(null);
+    setBookingStep(1);
     setDraft((prev) => ({
-      ...prev,
-      customerName: '',
-      customerEmail: '',
-      customerPhone: '',
-      dateOfBirth: '',
+      ...emptyDraft(data?.studio.timezone),
+      artistId: prev.artistId,
     }));
   }
 
   function handleBookArtist(artistId: number) {
+    setConfirmation(null);
+    setBookingStep(1);
     setDraft((prev) => ({ ...prev, artistId, startTime: '' }));
     document.getElementById('book')?.scrollIntoView({ behavior: 'smooth' });
   }
@@ -184,7 +373,10 @@ export default function App() {
         city={data.studio.city}
         stateRegion={data.studio.state_region}
         currentUser={currentUser}
-        onOpenAuth={(mode) => setAuthModalMode(mode)}
+        onOpenAuth={(mode) => {
+          setAuthReasonMessage(null);
+          setAuthModalMode(mode);
+        }}
         onSignOut={handleSignOut}
       />
       <main>
@@ -209,8 +401,15 @@ export default function App() {
           hours={data.hours}
           artists={data.artists}
           draft={draft}
+          step={bookingStep}
+          confirmation={confirmation}
           currentUser={currentUser}
-          onOpenAuth={(mode) => setAuthModalMode(mode)}
+          onStepChange={setBookingStep}
+          onConfirmationChange={setConfirmation}
+          onOpenAuth={(mode) => {
+            setAuthReasonMessage(null);
+            setAuthModalMode(mode);
+          }}
           onChangeDraft={updateDraft}
         />
         <FaqSection faqCategories={data.faqCategories} />
@@ -263,6 +462,8 @@ export default function App() {
           categories={data.categories}
           minClientAge={data.studio.min_client_age}
           studioTimezone={data.studio.timezone}
+          initialEmail={authInitialEmail}
+          reasonMessage={authReasonMessage}
           onSwitchMode={setAuthModalMode}
           onClose={() => setAuthModalMode(null)}
           onAuthenticated={handleAuthenticated}

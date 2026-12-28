@@ -27,6 +27,8 @@ interface AuthModalProps {
   categories: TattooCategory[];
   minClientAge: number;
   studioTimezone: string;
+  initialEmail?: string;
+  reasonMessage?: string | null;
   onSwitchMode: (mode: 'signin' | 'register') => void;
   onClose: () => void;
   onAuthenticated: (profile: AuthProfile) => void;
@@ -93,12 +95,14 @@ export function AuthModal({
   categories,
   minClientAge,
   studioTimezone,
+  initialEmail = '',
+  reasonMessage = null,
   onSwitchMode,
   onClose,
   onAuthenticated,
 }: AuthModalProps) {
   const [fullName, setFullName] = useState('');
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(initialEmail);
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [phone, setPhone] = useState('');
@@ -304,6 +308,20 @@ export function AuthModal({
           </div>
         ) : (
           <form onSubmit={handleSubmit} noValidate>
+            {reasonMessage ? (
+              <div
+                className="p-3 mb-4 small"
+                role="status"
+                style={{
+                  border: '1px solid rgba(200, 169, 126, 0.45)',
+                  backgroundColor: 'rgba(200, 169, 126, 0.08)',
+                  color: 'var(--bi-bone)',
+                  lineHeight: 1.55,
+                }}
+              >
+                {reasonMessage}
+              </div>
+            ) : null}
             {error ? (
               <div
                 className="p-3 mb-4 small"
